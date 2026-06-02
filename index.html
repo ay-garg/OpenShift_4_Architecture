@@ -1,0 +1,2824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OpenShift 4 Architecture Deep Dive</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --primary: #00d4ff;
+            --secondary: #ff006e;
+            --accent: #fb5607;
+            --success: #00f5d4;
+            --warning: #fee440;
+            --dark: #0a0e27;
+            --darker: #050817;
+            --glass: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --glass-strong: rgba(255, 255, 255, 0.1);
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--darker);
+            color: #fff;
+            overflow: hidden;
+            height: 100vh;
+            line-height: 1.6;
+        }
+
+        /* Animated Background */
+        .bg-animation {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+            background: 
+                radial-gradient(ellipse at 20% 20%, rgba(0, 212, 255, 0.15) 0%, transparent 50%),
+                radial-gradient(ellipse at 80% 80%, rgba(255, 0, 110, 0.15) 0%, transparent 50%),
+                radial-gradient(ellipse at 50% 50%, rgba(251, 86, 7, 0.1) 0%, transparent 70%),
+                var(--darker);
+            animation: bgPulse 8s ease-in-out infinite;
+        }
+
+        @keyframes bgPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.8; }
+        }
+
+        /* Floating Orbs */
+        .orb {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(80px);
+            opacity: 0.4;
+            animation: float 20s infinite ease-in-out;
+            z-index: -1;
+        }
+
+        .orb-1 {
+            width: 400px;
+            height: 400px;
+            background: var(--primary);
+            top: -100px;
+            left: -100px;
+            animation-delay: 0s;
+        }
+
+        .orb-2 {
+            width: 300px;
+            height: 300px;
+            background: var(--secondary);
+            bottom: -50px;
+            right: -50px;
+            animation-delay: -5s;
+        }
+
+        .orb-3 {
+            width: 250px;
+            height: 250px;
+            background: var(--accent);
+            top: 50%;
+            left: 50%;
+            animation-delay: -10s;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translate(0, 0) scale(1); }
+            25% { transform: translate(50px, -50px) scale(1.1); }
+            50% { transform: translate(-30px, 30px) scale(0.9); }
+            75% { transform: translate(30px, 50px) scale(1.05); }
+        }
+
+        /* Presentation Container */
+        .presentation {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* Slide */
+        .slide {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            padding: 60px 80px;
+            display: flex;
+            flex-direction: column;
+            opacity: 0;
+            transform: translateX(100px);
+            transition: all 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+            pointer-events: none;
+            overflow-y: auto;
+        }
+
+        .slide.active {
+            opacity: 1;
+            transform: translateX(0);
+            pointer-events: all;
+        }
+
+        .slide.prev {
+            transform: translateX(-100px);
+        }
+
+        /* Glass Card */
+        .glass-card {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 40px;
+            box-shadow: 
+                0 8px 32px rgba(0, 0, 0, 0.3),
+                inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        }
+
+        /* Typography */
+        h1 {
+            font-size: 4rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, #fff 0%, var(--primary) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 20px;
+            line-height: 1.1;
+        }
+
+        h2 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            margin-bottom: 30px;
+            background: linear-gradient(135deg, #fff 0%, var(--primary) 50%, var(--secondary) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        h3 {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: var(--primary);
+            margin-bottom: 15px;
+        }
+
+        h4 {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: var(--success);
+            margin-bottom: 10px;
+        }
+
+        p, li {
+            font-size: 1.1rem;
+            line-height: 1.6;
+            color: rgba(255, 255, 255, 0.85);
+            margin-bottom: 12px;
+        }
+
+        ul {
+            list-style: none;
+            padding-left: 0;
+        }
+
+        ul li {
+            padding-left: 25px;
+            position: relative;
+        }
+
+        ul li::before {
+            content: '▸';
+            position: absolute;
+            left: 0;
+            color: var(--primary);
+            font-weight: bold;
+        }
+
+        /* Title Slide */
+        .title-slide {
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+
+        .title-slide h1 {
+            font-size: 5rem;
+            margin-bottom: 30px;
+        }
+
+        .subtitle {
+            font-size: 1.8rem;
+            color: rgba(255, 255, 255, 0.7);
+            margin-bottom: 40px;
+        }
+
+        .presenter {
+            font-size: 1.3rem;
+            color: var(--primary);
+            padding: 15px 30px;
+            background: var(--glass);
+            backdrop-filter: blur(10px);
+            border-radius: 50px;
+            border: 1px solid var(--glass-border);
+        }
+
+        /* Chapter Badge */
+        .chapter-badge {
+            display: inline-block;
+            padding: 8px 20px;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-radius: 50px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            margin-bottom: 20px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* Agenda Grid */
+        .agenda-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .agenda-item {
+            background: linear-gradient(135deg, rgba(0, 212, 255, 0.1) 0%, rgba(255, 0, 110, 0.1) 100%);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 25px;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .agenda-item:hover {
+            transform: translateY(-5px);
+            border-color: var(--primary);
+            box-shadow: 0 10px 40px rgba(0, 212, 255, 0.2);
+        }
+
+        .agenda-number {
+            font-size: 2.5rem;
+            font-weight: 800;
+            color: var(--primary);
+            opacity: 0.5;
+            margin-bottom: 10px;
+        }
+
+        .agenda-title {
+            font-size: 1.3rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .agenda-desc {
+            font-size: 0.95rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        /* Architecture Diagram */
+        .arch-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-top: 30px;
+        }
+
+        .arch-section {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border-radius: 20px;
+            padding: 30px;
+            border: 1px solid var(--glass-border);
+        }
+
+        .arch-title {
+            font-size: 1.4rem;
+            font-weight: 700;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .arch-icon {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+        }
+
+        .node-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .node-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            padding: 15px 20px;
+            border-left: 3px solid var(--primary);
+            transition: all 0.3s ease;
+        }
+
+        .node-item:hover {
+            background: rgba(255, 255, 255, 0.1);
+            transform: translateX(5px);
+        }
+
+        .node-name {
+            font-weight: 600;
+            margin-bottom: 5px;
+        }
+
+        .node-components {
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        /* Port Reference */
+        .port-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .port-card {
+            background: linear-gradient(135deg, rgba(0, 212, 255, 0.1), rgba(255, 0, 110, 0.05));
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 25px;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .port-card:hover {
+            transform: translateY(-5px);
+            border-color: var(--primary);
+        }
+
+        .port-number {
+            font-size: 2.5rem;
+            font-weight: 800;
+            color: var(--primary);
+            margin-bottom: 10px;
+        }
+
+        .port-protocol {
+            font-size: 0.9rem;
+            color: var(--accent);
+            margin-bottom: 10px;
+            font-weight: 600;
+        }
+
+        .port-service {
+            font-weight: 600;
+            margin-bottom: 5px;
+        }
+
+        .port-desc {
+            font-size: 0.85rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        /* Feature Cards */
+        .feature-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 25px;
+            margin-top: 30px;
+        }
+
+        .feature-card {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 30px;
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .feature-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, var(--primary), var(--secondary), var(--accent));
+        }
+
+        .feature-card:hover {
+            transform: translateY(-10px);
+            box-shadow: 0 20px 60px rgba(0, 212, 255, 0.2);
+        }
+
+        .feature-icon {
+            font-size: 2.5rem;
+            margin-bottom: 20px;
+        }
+
+        .feature-title {
+            font-size: 1.3rem;
+            font-weight: 700;
+            margin-bottom: 15px;
+            color: #fff;
+        }
+
+        .feature-desc {
+            font-size: 1rem;
+            color: rgba(255, 255, 255, 0.7);
+            line-height: 1.5;
+        }
+
+        /* Component Flow */
+        .flow-container {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 40px;
+            gap: 20px;
+        }
+
+        .flow-step {
+            flex: 1;
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 25px;
+            text-align: center;
+            position: relative;
+            transition: all 0.3s ease;
+        }
+
+        .flow-step:hover {
+            transform: scale(1.05);
+            border-color: var(--primary);
+        }
+
+        .flow-step:not(:last-child)::after {
+            content: '→';
+            position: absolute;
+            right: -25px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 2rem;
+            color: var(--primary);
+            font-weight: 300;
+        }
+
+        .flow-number {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            margin: 0 auto 15px;
+        }
+
+        .flow-title {
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .flow-desc {
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        /* Two Column Layout */
+        .two-col {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+            margin-top: 30px;
+        }
+
+        .col-content {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 30px;
+        }
+
+        .check-list {
+            list-style: none;
+            margin-top: 20px;
+        }
+
+        .check-list li {
+            padding-left: 30px;
+            position: relative;
+            margin-bottom: 12px;
+        }
+
+        .check-list li::before {
+            content: '✓';
+            position: absolute;
+            left: 0;
+            color: var(--success);
+            font-weight: 700;
+        }
+
+        /* Comparison Table */
+        .compare-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            margin-top: 30px;
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border-radius: 16px;
+            overflow: hidden;
+            border: 1px solid var(--glass-border);
+        }
+
+        .compare-table th {
+            background: rgba(0, 212, 255, 0.2);
+            padding: 20px;
+            text-align: left;
+            font-weight: 600;
+            color: var(--primary);
+        }
+
+        .compare-table td {
+            padding: 20px;
+            border-top: 1px solid var(--glass-border);
+        }
+
+        .compare-table tr:hover td {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        /* Route Types */
+        .route-cards {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 25px;
+            margin-top: 30px;
+        }
+
+        .route-card {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border: 2px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 30px;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .route-card:hover {
+            transform: translateY(-10px);
+        }
+
+        .route-card.edge { border-color: var(--primary); }
+        .route-card.passthrough { border-color: var(--secondary); }
+        .route-card.reencrypt { border-color: var(--accent); }
+
+        .route-type {
+            font-size: 1.3rem;
+            font-weight: 700;
+            margin-bottom: 10px;
+        }
+
+        .route-flow {
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.7);
+            margin-bottom: 15px;
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            font-family: monospace;
+        }
+
+        /* Update Timeline */
+        .timeline {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 40px;
+            position: relative;
+        }
+
+        .timeline::before {
+            content: '';
+            position: absolute;
+            top: 25px;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, var(--primary), var(--secondary));
+        }
+
+        .timeline-step {
+            flex: 1;
+            text-align: center;
+            position: relative;
+        }
+
+        .timeline-dot {
+            width: 50px;
+            height: 50px;
+            background: var(--glass);
+            border: 2px solid var(--primary);
+            border-radius: 50%;
+            margin: 0 auto 15px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            position: relative;
+            z-index: 1;
+            backdrop-filter: blur(10px);
+        }
+
+        .timeline-step.active .timeline-dot {
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-color: transparent;
+        }
+
+        /* Code Block */
+        .code-block {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+            padding: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            color: var(--success);
+            margin: 20px 0;
+            overflow-x: auto;
+        }
+
+        /* Storage Grid */
+        .storage-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .storage-card {
+            background: var(--glass);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 25px;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .storage-card:hover {
+            transform: translateY(-5px);
+            border-color: var(--primary);
+        }
+
+        .storage-icon {
+            font-size: 2rem;
+            margin-bottom: 15px;
+        }
+
+        .storage-title {
+            font-weight: 600;
+            margin-bottom: 5px;
+        }
+
+        .storage-type {
+            font-size: 0.85rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        /* Operator Cards */
+        .operator-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .operator-card {
+            background: linear-gradient(135deg, rgba(0, 212, 255, 0.1), rgba(255, 0, 110, 0.05));
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 25px;
+            transition: all 0.3s ease;
+        }
+
+        .operator-card:hover {
+            transform: translateY(-5px);
+            border-color: var(--primary);
+            box-shadow: 0 10px 30px rgba(0, 212, 255, 0.2);
+        }
+
+        .operator-name {
+            font-size: 1.2rem;
+            font-weight: 700;
+            color: var(--primary);
+            margin-bottom: 10px;
+        }
+
+        .operator-desc {
+            font-size: 0.95rem;
+            color: rgba(255, 255, 255, 0.7);
+        }
+
+        /* Security Cards */
+        .security-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 25px;
+            margin-top: 30px;
+        }
+
+        .security-card {
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 30px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .security-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 4px;
+            height: 100%;
+            background: linear-gradient(180deg, var(--primary), var(--secondary));
+        }
+
+        .security-title {
+            font-size: 1.3rem;
+            font-weight: 700;
+            margin-bottom: 15px;
+            color: #fff;
+        }
+
+        /* Navigation */
+        .nav-controls {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 15px;
+            z-index: 1000;
+            background: var(--glass);
+            backdrop-filter: blur(20px);
+            padding: 15px 25px;
+            border-radius: 50px;
+            border: 1px solid var(--glass-border);
+        }
+
+        .nav-btn {
+            background: transparent;
+            border: 1px solid var(--glass-border);
+            color: #fff;
+            width: 45px;
+            height: 45px;
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            transition: all 0.3s ease;
+        }
+
+        .nav-btn:hover {
+            background: var(--primary);
+            border-color: var(--primary);
+            transform: scale(1.1);
+        }
+
+        .slide-counter {
+            display: flex;
+            align-items: center;
+            padding: 0 20px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.7);
+        }
+
+        /* Progress Bar */
+        .progress-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 3px;
+            background: linear-gradient(90deg, var(--primary), var(--secondary), var(--accent));
+            transition: width 0.3s ease;
+            z-index: 1001;
+        }
+
+        /* Responsive */
+        @media (max-width: 1200px) {
+            .slide { padding: 40px; }
+            h1 { font-size: 3rem; }
+            h2 { font-size: 2rem; }
+            .feature-grid { grid-template-columns: repeat(2, 1fr); }
+            .agenda-grid { grid-template-columns: 1fr; }
+            .storage-grid { grid-template-columns: repeat(2, 1fr); }
+        }
+
+        @media (max-width: 768px) {
+            .feature-grid { grid-template-columns: 1fr; }
+            .arch-container { grid-template-columns: 1fr; }
+            .two-col { grid-template-columns: 1fr; }
+            .flow-container { flex-direction: column; }
+            .flow-step:not(:last-child)::after {
+                content: '↓';
+                right: 50%;
+                top: 100%;
+                transform: translateX(50%);
+            }
+            .operator-grid { grid-template-columns: 1fr; }
+            .security-grid { grid-template-columns: 1fr; }
+            .route-cards { grid-template-columns: 1fr; }
+            .port-grid { grid-template-columns: 1fr; }
+        }
+
+        /* Animations */
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .animate-in {
+            animation: fadeInUp 0.6s ease forwards;
+        }
+
+        .delay-1 { animation-delay: 0.1s; }
+        .delay-2 { animation-delay: 0.2s; }
+        .delay-3 { animation-delay: 0.3s; }
+        .delay-4 { animation-delay: 0.4s; }
+
+        /* Highlight Box */
+        .highlight-box {
+            background: linear-gradient(135deg, rgba(0, 212, 255, 0.1), rgba(255, 0, 110, 0.1));
+            border-left: 4px solid var(--primary);
+            padding: 20px;
+            border-radius: 12px;
+            margin: 20px 0;
+        }
+
+        /* Badge */
+        .badge {
+            display: inline-block;
+            padding: 4px 12px;
+            background: var(--primary);
+            color: var(--dark);
+            border-radius: 50px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            margin-right: 10px;
+        }
+
+        .badge-secondary {
+            background: var(--secondary);
+        }
+
+        .badge-accent {
+            background: var(--accent);
+        }
+
+        .badge-success {
+            background: var(--success);
+            color: var(--dark);
+        }
+    
+        /* Slide 3 Architecture Hover Effects */
+        .arch-layer .dns-box,
+        .arch-layer .client-box,
+        .arch-layer .lb-box,
+        .arch-layer .master-box,
+        .arch-layer .worker-box,
+        .arch-layer .infra-box {
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .arch-layer .dns-box:hover,
+        .arch-layer .client-box:hover {
+            transform: translateY(-5px) scale(1.02);
+            box-shadow: 0 15px 40px rgba(0, 245, 212, 0.3);
+            border-color: var(--success);
+        }
+
+        .arch-layer .lb-box:hover {
+            transform: translateY(-5px) scale(1.02);
+            box-shadow: 0 15px 40px rgba(0, 212, 255, 0.3);
+        }
+
+        .arch-layer .lb-box:nth-child(1):hover {
+            border-color: var(--primary);
+            box-shadow: 0 15px 40px rgba(0, 212, 255, 0.3);
+        }
+
+        .arch-layer .lb-box:nth-child(2):hover {
+            border-color: var(--secondary);
+            box-shadow: 0 15px 40px rgba(255, 0, 110, 0.3);
+        }
+
+        .arch-layer .lb-box:nth-child(3):hover {
+            border-color: var(--accent);
+            box-shadow: 0 15px 40px rgba(251, 86, 7, 0.3);
+        }
+
+        .arch-layer .master-box:hover {
+            transform: translateY(-5px) scale(1.02);
+            box-shadow: 0 15px 40px rgba(0, 212, 255, 0.3);
+            border-color: var(--primary);
+        }
+
+        .arch-layer .worker-box:hover {
+            transform: translateY(-5px) scale(1.02);
+            box-shadow: 0 15px 40px rgba(255, 0, 110, 0.3);
+            border-color: var(--secondary);
+        }
+
+        .arch-layer .infra-box:hover {
+            transform: translateY(-5px) scale(1.05);
+            box-shadow: 0 10px 30px rgba(255, 255, 255, 0.2);
+            border-color: var(--warning);
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        /* Component hover effects within boxes */
+        .arch-layer .component {
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .arch-layer .component:hover {
+            transform: translateX(5px);
+            background: rgba(255, 255, 255, 0.15);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Traffic legend hover */
+        .traffic-legend:hover {
+            background: rgba(0, 0, 0, 0.5);
+            transform: translateY(-2px);
+            transition: all 0.3s ease;
+        }
+
+        /* Layer title hover effect */
+        .arch-layer .layer-title {
+            transition: all 0.3s ease;
+        }
+
+        .arch-layer:hover .layer-title {
+            transform: scale(1.05);
+            text-shadow: 0 0 20px currentColor;
+        }
+
+        /* Add glow animation for active elements */
+        @keyframes glow {
+            0%, 100% { box-shadow: 0 0 5px currentColor; }
+            50% { box-shadow: 0 0 20px currentColor, 0 0 40px currentColor; }
+        }
+
+        .arch-layer .dns-box:hover,
+        .arch-layer .master-box:hover,
+        .arch-layer .worker-box:hover {
+            animation: glow 2s ease-in-out infinite;
+        }
+</style>
+<base target="_blank">
+<base target="_blank">
+<base target="_blank">
+</head>
+<body>
+    <div class="bg-animation"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="progress-bar" id="progressBar"></div>
+
+    <div class="presentation" id="presentation">
+
+        <!-- Slide 1: Title -->
+        <div class="slide title-slide active" data-slide="1">
+            <h1>OpenShift 4</h1>
+            <div class="subtitle">Architecture Deep Dive</div>
+            <div class="presenter">Ayush Garg | PTSE (Products AI and OpenShift)</div>
+        </div>
+
+        <!-- Slide 2: Agenda -->
+        <div class="slide" data-slide="2">
+            <h2>Session Overview</h2>
+            <div class="agenda-grid">
+                <div class="agenda-item">
+                    <div class="agenda-number">01</div>
+                    <div class="agenda-title">Platform Overview</div>
+                    <div class="agenda-desc">OpenShift 4 foundation, design principles, and key differentiators from vanilla Kubernetes</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">02</div>
+                    <div class="agenda-title">Control Plane Architecture</div>
+                    <div class="agenda-desc">Control plane components, etcd cluster, and Machine Config Operator</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">03</div>
+                    <div class="agenda-title">Worker Node Architecture</div>
+                    <div class="agenda-desc">Kubelet, CRI-O container runtime, and node components</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">04</div>
+                    <div class="agenda-title">Operator Framework</div>
+                    <div class="agenda-desc">Operator pattern, OLM, and cluster operators</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">05</div>
+                    <div class="agenda-title">Networking Stack</div>
+                    <div class="agenda-desc">OVN-Kubernetes CNI, Routes, and Ingress</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">06</div>
+                    <div class="agenda-title">Storage Architecture</div>
+                    <div class="agenda-desc">CSI drivers, persistent storage, and storage classes</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">07</div>
+                    <div class="agenda-title">Installation & Updates</div>
+                    <div class="agenda-desc">IPI/UPI deployment and over-the-air updates with CVO</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">08</div>
+                    <div class="agenda-title">Security Framework</div>
+                    <div class="agenda-desc">SCC, RBAC, and integrated authentication</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">09</div>
+                    <div class="agenda-title">Observability Stack</div>
+                    <div class="agenda-desc">Prometheus, Grafana, Loki logging, and tracing</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">10</div>
+                    <div class="agenda-title">Future Roadmap</div>
+                    <div class="agenda-desc">OpenShift 4.20+ innovations and what's next</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 3: Comprehensive OCP 4 Architecture Diagram -->
+        <div class="slide" data-slide="3">
+            <div class="chapter-badge">Architecture Deep Dive</div>
+            <h2>OpenShift 4 Complete Architecture</h2>
+
+            <div class="architecture-diagram" style="background: var(--glass); backdrop-filter: blur(20px); border: 1px solid var(--glass-border); border-radius: 24px; padding: 30px; margin-top: 20px; overflow: auto; max-height: 75vh;">
+
+                <!-- External Traffic Layer -->
+                <div class="arch-layer external-layer" style="margin-bottom: 30px;">
+                    <div class="layer-title" style="text-align: center; font-size: 1.2rem; font-weight: 700; color: var(--success); margin-bottom: 15px; text-transform: uppercase; letter-spacing: 2px;">🌐 External Traffic & DNS</div>
+
+                    <div class="dns-section" style="display: flex; justify-content: center; gap: 40px; margin-bottom: 20px;">
+                        <div class="dns-box" style="background: linear-gradient(135deg, rgba(0, 245, 212, 0.2), rgba(0, 245, 212, 0.05)); border: 2px solid var(--success); border-radius: 16px; padding: 20px; text-align: center; min-width: 200px;">
+                            <div style="font-size: 2rem; margin-bottom: 10px;">🌍</div>
+                            <div style="font-weight: 700; color: var(--success);">External DNS</div>
+                            <div style="font-size: 0.85rem; margin-top: 8px; color: rgba(255,255,255,0.8);">
+                                api.cluster.example.com<br>
+                                api-int.cluster.example.com<br>
+                                *.apps.cluster.example.com
+                            </div>
+                        </div>
+
+                        <div class="client-box" style="background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.05)); border: 2px solid rgba(255,255,255,0.3); border-radius: 16px; padding: 20px; text-align: center; min-width: 150px;">
+                            <div style="font-size: 2rem; margin-bottom: 10px;">💻</div>
+                            <div style="font-weight: 700;">Clients</div>
+                            <div style="font-size: 0.85rem; margin-top: 8px; color: rgba(255,255,255,0.8);">
+                                oc/kubectl<br>
+                                Web Console<br>
+                                Applications
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Load Balancers Layer -->
+                <div class="arch-layer lb-layer" style="margin-bottom: 30px;">
+                    <div class="layer-title" style="text-align: center; font-size: 1.2rem; font-weight: 700; color: var(--primary); margin-bottom: 15px; text-transform: uppercase; letter-spacing: 2px;">⚖️ Load Balancers</div>
+
+                    <div class="lb-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+                        <!-- API LB -->
+                        <div class="lb-box" style="background: linear-gradient(135deg, rgba(0, 212, 255, 0.2), rgba(0, 212, 255, 0.05)); border: 2px solid var(--primary); border-radius: 16px; padding: 20px; position: relative;">
+                            <div class="lb-header" style="text-align: center; margin-bottom: 15px;">
+                                <span style="font-size: 1.5rem;">🔀</span>
+                                <div style="font-weight: 700; color: var(--primary);">API Load Balancer</div>
+                                <div style="font-size: 0.8rem; color: rgba(255,255,255,0.7);">Port 6443 (External/Internal)</div>
+                            </div>
+                            <div class="lb-targets" style="background: rgba(0,0,0,0.2); border-radius: 8px; padding: 10px; font-size: 0.85rem;">
+                                <div style="margin-bottom: 5px;"><strong>Targets:</strong></div>
+                                <div>• Master-0:6443</div>
+                                <div>• Master-1:6443</div>
+                                <div>• Master-2:6443</div>
+                            </div>
+                            <div class="traffic-flow" style="margin-top: 10px; font-size: 0.8rem; color: var(--success);">
+                                → kube-apiserver pods
+                            </div>
+                        </div>
+
+                        <!-- Machine Config LB -->
+                        <div class="lb-box" style="background: linear-gradient(135deg, rgba(255, 0, 110, 0.2), rgba(255, 0, 110, 0.05)); border: 2px solid var(--secondary); border-radius: 16px; padding: 20px; position: relative;">
+                            <div class="lb-header" style="text-align: center; margin-bottom: 15px;">
+                                <span style="font-size: 1.5rem;">⚙️</span>
+                                <div style="font-weight: 700; color: var(--secondary);">Machine Config LB</div>
+                                <div style="font-size: 0.8rem; color: rgba(255,255,255,0.7);">Port 22623 (Internal)</div>
+                            </div>
+                            <div class="lb-targets" style="background: rgba(0,0,0,0.2); border-radius: 8px; padding: 10px; font-size: 0.85rem;">
+                                <div style="margin-bottom: 5px;"><strong>Targets:</strong></div>
+                                <div>• Master-0:22623</div>
+                                <div>• Master-1:22623</div>
+                                <div>• Master-2:22623</div>
+                            </div>
+                            <div class="traffic-flow" style="margin-top: 10px; font-size: 0.8rem; color: var(--success);">
+                                → machine-config-server
+                            </div>
+                        </div>
+
+                        <!-- Apps Ingress LB -->
+                        <div class="lb-box" style="background: linear-gradient(135deg, rgba(251, 86, 7, 0.2), rgba(251, 86, 7, 0.05)); border: 2px solid var(--accent); border-radius: 16px; padding: 20px; position: relative;">
+                            <div class="lb-header" style="text-align: center; margin-bottom: 15px;">
+                                <span style="font-size: 1.5rem;">🌐</span>
+                                <div style="font-weight: 700; color: var(--accent);">Ingress Load Balancer</div>
+                                <div style="font-size: 0.8rem; color: rgba(255,255,255,0.7);">Port 80/443 (External)</div>
+                            </div>
+                            <div class="lb-targets" style="background: rgba(0,0,0,0.2); border-radius: 8px; padding: 10px; font-size: 0.85rem;">
+                                <div style="margin-bottom: 5px;"><strong>Targets:</strong></div>
+                                <div>• Worker-0:80/443</div>
+                                <div>• Worker-1:80/443</div>
+                                <div>• Worker-2+:80/443</div>
+                            </div>
+                            <div class="traffic-flow" style="margin-top: 10px; font-size: 0.8rem; color: var(--success);">
+                                → Router Pods (HAProxy)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Control Plane Layer -->
+                <div class="arch-layer control-plane-layer" style="margin-bottom: 30px;">
+                    <div class="layer-title" style="text-align: center; font-size: 1.2rem; font-weight: 700; color: var(--primary); margin-bottom: 15px; text-transform: uppercase; letter-spacing: 2px;">🎛️ Control Plane Nodes (Masters)</div>
+
+                    <div class="masters-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+                        <!-- Master 0 -->
+                        <div class="master-box" style="background: linear-gradient(135deg, rgba(0, 212, 255, 0.15), rgba(0, 212, 255, 0.05)); border: 2px solid var(--primary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--primary); margin-bottom: 15px; font-size: 1.1rem;">🎛️ Master-0</div>
+
+                            <div class="master-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--primary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 6443 | REST API</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--success);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">etcd</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 2379/2380 | Raft</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-scheduler</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Pod scheduling</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-controller-manager</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Controllers</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--warning);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">machine-config-server</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 22623 | Ignition</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #9c27b0;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">openshift-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">OCP API extensions</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Master 1 -->
+                        <div class="master-box" style="background: linear-gradient(135deg, rgba(0, 212, 255, 0.15), rgba(0, 212, 255, 0.05)); border: 2px solid var(--primary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--primary); margin-bottom: 15px; font-size: 1.1rem;">🎛️ Master-1</div>
+
+                            <div class="master-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--primary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 6443 | REST API</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--success);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">etcd</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 2379/2380 | Raft</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-scheduler</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Pod scheduling</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-controller-manager</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Controllers</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--warning);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">machine-config-server</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 22623 | Ignition</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #9c27b0;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">openshift-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">OCP API extensions</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Master 2 -->
+                        <div class="master-box" style="background: linear-gradient(135deg, rgba(0, 212, 255, 0.15), rgba(0, 212, 255, 0.05)); border: 2px solid var(--primary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--primary); margin-bottom: 15px; font-size: 1.1rem;">🎛️ Master-2</div>
+
+                            <div class="master-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--primary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 6443 | REST API</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--success);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">etcd</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 2379/2380 | Raft</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-scheduler</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Pod scheduling</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kube-controller-manager</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Controllers</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--warning);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">machine-config-server</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 22623 | Ignition</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #9c27b0;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">openshift-apiserver</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">OCP API extensions</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- etcd Quorum Note -->
+                    <div style="margin-top: 15px; text-align: center; padding: 10px; background: rgba(0, 245, 212, 0.1); border-radius: 8px; border: 1px solid var(--success);">
+                        <span style="color: var(--success); font-weight: 600;">🔒 etcd Raft Quorum:</span> <span style="font-size: 0.9rem;">3-node cluster tolerates 1 failure | Leader election | Log replication</span>
+                    </div>
+                </div>
+
+                <!-- Worker Nodes Layer -->
+                <div class="arch-layer worker-layer" style="margin-bottom: 30px;">
+                    <div class="layer-title" style="text-align: center; font-size: 1.2rem; font-weight: 700; color: var(--secondary); margin-bottom: 15px; text-transform: uppercase; letter-spacing: 2px;">⚙️ Worker Nodes (Compute)</div>
+
+                    <div class="workers-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+                        <!-- Worker 0 -->
+                        <div class="worker-box" style="background: linear-gradient(135deg, rgba(255, 0, 110, 0.15), rgba(255, 0, 110, 0.05)); border: 2px solid var(--secondary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--secondary); margin-bottom: 15px; font-size: 1.1rem;">⚙️ Worker-0</div>
+
+                            <div class="worker-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kubelet</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 10250 | Node agent</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #ff9800;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">CRI-O Runtime</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Container runtime</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #2196f3;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">OVN-Kubernetes CNI</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Networking / OVS</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Router Pod (HAProxy)</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 80/443 | Ingress</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #4caf50;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Application Pods</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">User workloads</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Worker 1 -->
+                        <div class="worker-box" style="background: linear-gradient(135deg, rgba(255, 0, 110, 0.15), rgba(255, 0, 110, 0.05)); border: 2px solid var(--secondary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--secondary); margin-bottom: 15px; font-size: 1.1rem;">⚙️ Worker-1</div>
+
+                            <div class="worker-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kubelet</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 10250 | Node agent</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #ff9800;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">CRI-O Runtime</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Container runtime</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #2196f3;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">OVN-Kubernetes CNI</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Networking / OVS</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Router Pod (HAProxy)</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 80/443 | Ingress</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #4caf50;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Application Pods</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">User workloads</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Worker 2 -->
+                        <div class="worker-box" style="background: linear-gradient(135deg, rgba(255, 0, 110, 0.15), rgba(255, 0, 110, 0.05)); border: 2px solid var(--secondary); border-radius: 16px; padding: 20px;">
+                            <div style="text-align: center; font-weight: 700; color: var(--secondary); margin-bottom: 15px; font-size: 1.1rem;">⚙️ Worker-2+</div>
+
+                            <div class="worker-components" style="display: flex; flex-direction: column; gap: 10px;">
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--secondary);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">kubelet</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 10250 | Node agent</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #ff9800;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">CRI-O Runtime</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Container runtime</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #2196f3;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">OVN-Kubernetes CNI</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Networking / OVS</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid var(--accent);">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Router Pod (HAProxy)</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">Port 80/443 | Ingress</div>
+                                </div>
+                                <div class="component" style="background: rgba(0,0,0,0.3); border-radius: 8px; padding: 10px; border-left: 3px solid #4caf50;">
+                                    <div style="font-weight: 600; font-size: 0.9rem;">Application Pods</div>
+                                    <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7);">User workloads</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Internal Infrastructure Layer -->
+                <div class="arch-layer infra-layer" style="margin-bottom: 30px;">
+                    <div class="layer-title" style="text-align: center; font-size: 1.2rem; font-weight: 700; color: var(--warning); margin-bottom: 15px; text-transform: uppercase; letter-spacing: 2px;">🔧 Internal Infrastructure Services</div>
+
+                    <div class="infra-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px;">
+                        <div class="infra-box" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 15px; text-align: center;">
+                            <div style="font-size: 1.5rem; margin-bottom: 8px;">🔌</div>
+                            <div style="font-weight: 600; font-size: 0.9rem;">Internal DNS</div>
+                            <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-top: 5px;">CoreDNS<br>Service discovery</div>
+                        </div>
+                        <div class="infra-box" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 15px; text-align: center;">
+                            <div style="font-size: 1.5rem; margin-bottom: 8px;">📦</div>
+                            <div style="font-weight: 600; font-size: 0.9rem;">Image Registry</div>
+                            <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-top: 5px;">Internal registry<br>Image streams</div>
+                        </div>
+                        <div class="infra-box" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 15px; text-align: center;">
+                            <div style="font-size: 1.5rem; margin-bottom: 8px;">📊</div>
+                            <div style="font-weight: 600; font-size: 0.9rem;">Monitoring</div>
+                            <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-top: 5px;">Prometheus<br>Grafana</div>
+                        </div>
+                        <div class="infra-box" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 15px; text-align: center;">
+                            <div style="font-size: 1.5rem; margin-bottom: 8px;">📝</div>
+                            <div style="font-weight: 600; font-size: 0.9rem;">Logging</div>
+                            <div style="font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-top: 5px;">Loki<br>Vector</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Traffic Flow Legend -->
+                <div class="traffic-legend" style="background: rgba(0,0,0,0.3); border-radius: 12px; padding: 20px; margin-top: 20px;">
+                    <div style="font-weight: 700; margin-bottom: 15px; color: var(--primary);">📡 Traffic Flows:</div>
+                    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; font-size: 0.85rem;">
+                        <div><span style="color: var(--primary);">───</span> API Traffic (6443): Clients → API LB → Masters (kube-apiserver)</div>
+                        <div><span style="color: var(--secondary);">───</span> Machine Config (22623): Nodes → MCS LB → Masters (MCS)</div>
+                        <div><span style="color: var(--accent);">───</span> Application Traffic (80/443): Users → Ingress LB → Workers (Router Pods)</div>
+                        <div><span style="color: var(--success);">───</span> etcd Replication (2379/2380): Master ↔ Master (Raft consensus)</div>
+                        <div><span style="color: #2196f3;">───</span> Internal DNS: Pods → CoreDNS → Service resolution</div>
+                        <div><span style="color: #ff9800;">───</span> CNI Traffic: Pod ↔ Pod (OVN-Kubernetes overlay)</div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Slide 4: Architecture Overview -->
+        <div class="slide" data-slide="4">
+            <div class="chapter-badge">Architecture Overview</div>
+            <h2>High Availability Architecture</h2>
+            <div class="arch-container">
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">🛰️</div>
+                        Control Plane Nodes (Masters)
+                    </div>
+                    <div class="node-list">
+                        <div class="node-item">
+                            <div class="node-name">Master-0</div>
+                            <div class="node-components">kube-apiserver • etcd • scheduler • controller-manager</div>
+                        </div>
+                        <div class="node-item">
+                            <div class="node-name">Master-1</div>
+                            <div class="node-components">kube-apiserver • etcd • scheduler • controller-manager</div>
+                        </div>
+                        <div class="node-item">
+                            <div class="node-name">Master-2</div>
+                            <div class="node-components">kube-apiserver • etcd • scheduler • controller-manager</div>
+                        </div>
+                    </div>
+                    <div style="margin-top: 20px; padding: 15px; background: rgba(0, 212, 255, 0.1); border-radius: 10px; border-left: 3px solid var(--primary);">
+                        <strong>3 Master Nodes:</strong> etcd Raft quorum for HA
+                    </div>
+                </div>
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">⚙️</div>
+                        Worker Nodes (Compute)
+                    </div>
+                    <div class="node-list">
+                        <div class="node-item">
+                            <div class="node-name">Worker-0</div>
+                            <div class="node-components">kubelet • CRI-O • Router Pod • App Pods</div>
+                        </div>
+                        <div class="node-item">
+                            <div class="node-name">Worker-1</div>
+                            <div class="node-components">kubelet • CRI-O • Router Pod • App Pods</div>
+                        </div>
+                        <div class="node-item">
+                            <div class="node-name">Worker-2+</div>
+                            <div class="node-components">kubelet • CRI-O • Router Pod • App Pods</div>
+                        </div>
+                    </div>
+                    <div style="margin-top: 20px; padding: 15px; background: rgba(255, 0, 110, 0.1); border-radius: 10px; border-left: 3px solid var(--secondary);">
+                        <strong>2+ Workers:</strong> Pod distribution and workload execution
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 4: Port Reference -->
+        <div class="slide" data-slide="5">
+            <div class="chapter-badge">Architecture Overview</div>
+            <h2>Port Reference & Load Balancers</h2>
+            <div class="port-grid">
+                <div class="port-card">
+                    <div class="port-number">6443</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">Kubernetes API Server</div>
+                    <div class="port-desc">kubectl, oc, cluster communications</div>
+                </div>
+                <div class="port-card">
+                    <div class="port-number">22623</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">Machine Config Server</div>
+                    <div class="port-desc">RHCOS Ignition configurations</div>
+                </div>
+                <div class="port-card">
+                    <div class="port-number">443</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">HTTPS Ingress / Console</div>
+                    <div class="port-desc">Routes, Web Console access</div>
+                </div>
+                <div class="port-card">
+                    <div class="port-number">80</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">HTTP Ingress</div>
+                    <div class="port-desc">Routes (redirects to 443)</div>
+                </div>
+                <div class="port-card">
+                    <div class="port-number">10250</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">Kubelet</div>
+                    <div class="port-desc">Node metrics, exec operations</div>
+                </div>
+                <div class="port-card">
+                    <div class="port-number">2379-2380</div>
+                    <div class="port-protocol">TCP</div>
+                    <div class="port-service">etcd Client/Peer</div>
+                    <div class="port-desc">Control plane internal comms</div>
+                </div>
+            </div>
+            <div class="glass-card" style="margin-top: 30px;">
+                <h3>High Availability Setup</h3>
+                <p>• <strong>API LB:</strong> Active/Passive or Active/Active configuration</p>
+                <p>• <strong>Ingress LB:</strong> HAProxy with Router pods distribution</p>
+                <p>• <strong>MCS LB:</strong> Machine Config Server for node bootstrapping</p>
+            </div>
+        </div>
+
+        <!-- Slide 5: Platform Overview -->
+        <div class="slide" data-slide="6">
+            <div class="chapter-badge">Chapter 01</div>
+            <h2>Platform Overview</h2>
+            <div class="glass-card" style="margin-bottom: 30px;">
+                <h3>Enterprise Kubernetes Platform</h3>
+                <p>OpenShift Container Platform 4 is a comprehensive enterprise Kubernetes platform built on Kubernetes with Red Hat's enterprise enhancements. It provides a complete application platform for developing, deploying, and managing containerized applications at scale.</p>
+            </div>
+            <div class="feature-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🎯</div>
+                    <div class="feature-title">Control Plane</div>
+                    <div class="feature-desc">Manages cluster state & workloads with automated operations</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">⚙️</div>
+                    <div class="feature-title">Worker Nodes</div>
+                    <div class="feature-desc">Execute container workloads with optimized performance</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔧</div>
+                    <div class="feature-title">RHCOS</div>
+                    <div class="feature-desc">Purpose-built OS with immutable infrastructure and automatic updates</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 30px;">
+                <strong>Key Insight:</strong> OpenShift 4 uses an Operator-based management model where all cluster operations are automated through Kubernetes-native controllers, enabling declarative cluster management and seamless updates.
+            </div>
+        </div>
+
+        <!-- Slide 6: RHCOS Details -->
+        <div class="slide" data-slide="7">
+            <div class="chapter-badge">Chapter 01</div>
+            <h2>RHCOS: Purpose-Built OS</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>Red Hat Enterprise Linux CoreOS</h3>
+                    <p>A container-optimized operating system designed specifically for OpenShift 4.</p>
+                    <ul class="check-list">
+                        <li><strong>Immutable Infrastructure:</strong> Read-only root filesystem</li>
+                        <li><strong>Ignition:</strong> First-boot configuration system</li>
+                        <li><strong>CRI-O:</strong> Kubernetes-native container runtime</li>
+                        <li><strong>Automatic Updates:</strong> Managed by Machine Config Operator</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>Architecture Stack</h3>
+                    <div style="display: flex; flex-direction: column; gap: 15px;">
+                        <div style="padding: 15px; background: rgba(0, 212, 255, 0.1); border-radius: 10px; border-left: 3px solid var(--primary);">
+                            <strong>Applications & Workloads</strong><br>
+                            <span style="font-size: 0.9rem; opacity: 0.8;">Pods, Deployments, Services, Routes</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(255, 0, 110, 0.1); border-radius: 10px; border-left: 3px solid var(--secondary);">
+                            <strong>OpenShift Platform Layer</strong><br>
+                            <span style="font-size: 0.9rem; opacity: 0.8;">Web Console, CLI, Image Registry, Build Pipelines</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(251, 86, 7, 0.1); border-radius: 10px; border-left: 3px solid var(--accent);">
+                            <strong>Operator Framework</strong><br>
+                            <span style="font-size: 0.9rem; opacity: 0.8;">OLM, Cluster Operators, Custom Resources</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(0, 245, 212, 0.1); border-radius: 10px; border-left: 3px solid var(--success);">
+                            <strong>Kubernetes Core & Runtime</strong><br>
+                            <span style="font-size: 0.9rem; opacity: 0.8;">API Server, Scheduler, CRI-O, RHCOS, Kubelet</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 7: Key Differentiators -->
+        <div class="slide" data-slide="8">
+            <div class="chapter-badge">Chapter 01</div>
+            <h2>OpenShift vs Kubernetes</h2>
+            <div class="feature-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🔒</div>
+                    <div class="feature-title">Security Context Constraints</div>
+                    <div class="feature-desc">Fine-grained security policies controlling pod capabilities, more granular than Kubernetes Pod Security Standards</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🌐</div>
+                    <div class="feature-title">OpenShift Routes</div>
+                    <div class="feature-desc">Simpler, more powerful way to expose services with built-in HAProxy, path-based routing, and TLS termination</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔄</div>
+                    <div class="feature-title">Integrated CI/CD</div>
+                    <div class="feature-desc">BuildConfigs, ImageStreams, and Source-to-Image (S2I) for building containers directly from source code</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🎨</div>
+                    <div class="feature-title">Web Console</div>
+                    <div class="feature-desc">Rich web console with visual topology views, integrated monitoring, and one-click deployments</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🤖</div>
+                    <div class="feature-title">Operator Framework</div>
+                    <div class="feature-desc">Native OLM automates deployment, updates, and lifecycle management of applications</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">📦</div>
+                    <div class="feature-title">Integrated Registry</div>
+                    <div class="feature-desc">Built-in container image registry with automatic image stream tracking and integrated authentication</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 30px;">
+                <span class="badge badge-success">Latest Release</span>
+                <strong>OpenShift 4.20</strong> introduces the 2+1 Arbiter control plane topology for edge deployments, Hosted Control Planes for multi-cluster management, and enhanced AI/ML workload support with NVIDIA GPU operator integration.
+            </div>
+        </div>
+
+        <!-- Slide 8: Control Plane Components -->
+        <div class="slide" data-slide="9">
+            <div class="chapter-badge">Chapter 02</div>
+            <h2>Control Plane Components</h2>
+            <div class="operator-grid">
+                <div class="operator-card">
+                    <div class="operator-name">kube-apiserver</div>
+                    <div class="operator-desc">Central management point exposing Kubernetes API. All cluster components communicate through it, validating and configuring data for API objects.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">etcd Cluster</div>
+                    <div class="operator-desc">Distributed key-value store storing all cluster state. Uses Raft consensus for HA, providing single source of truth.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">kube-scheduler</div>
+                    <div class="operator-desc">Watches for new pods and assigns them to nodes based on resource availability, affinity rules, and constraints.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">kube-controller-manager</div>
+                    <div class="operator-desc">Runs controllers regulating cluster state: node, replication, endpoints, and service account controllers.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">openshift-apiserver</div>
+                    <div class="operator-desc">Extends K8s API with OpenShift resources (Routes, Projects, ImageStreams).</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">openshift-controller-manager</div>
+                    <div class="operator-desc">Handles BuildConfigs, ImageStreams, and OpenShift-specific controllers.</div>
+                </div>
+            </div>
+            <div class="glass-card" style="margin-top: 30px;">
+                <h3>High Availability</h3>
+                <p>Control plane components run as static pods on all master nodes, managed by kubelet. API servers are load-balanced, etcd uses Raft consensus.</p>
+            </div>
+        </div>
+
+        <!-- Slide 9: etcd Deep Dive -->
+        <div class="slide" data-slide="10">
+            <div class="chapter-badge">Chapter 02</div>
+            <h2>etcd: The Cluster's Source of Truth</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>What is etcd?</h3>
+                    <p>A distributed, reliable key-value store that persistently stores all Kubernetes cluster data.</p>
+                    <ul>
+                        <li><strong>Key-Value Store:</strong> Simple, fast data model</li>
+                        <li><strong>Distributed:</strong> Multi-node replication</li>
+                        <li><strong>Consistent:</strong> Strong consistency (CP)</li>
+                        <li><strong>Watch Support:</strong> Real-time change notifications</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">Raft Consensus Algorithm</h4>
+                    <ul>
+                        <li><strong>Leader Election:</strong> One leader handles writes</li>
+                        <li><strong>Log Replication:</strong> Leader replicates to followers</li>
+                        <li><strong>Quorum:</strong> Majority needed for consensus</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>etcd Cluster Topology</h3>
+                    <div style="display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px;">
+                        <div style="padding: 20px; background: linear-gradient(135deg, rgba(0, 212, 255, 0.2), rgba(0, 212, 255, 0.05)); border-radius: 12px; border: 2px solid var(--primary);">
+                            <strong>etcd-0 (Leader)</strong><br>
+                            <span style="font-size: 0.9rem;">LEADER - Handles all write operations, replicates to followers</span>
+                        </div>
+                        <div style="padding: 20px; background: rgba(255, 255, 255, 0.05); border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <strong>etcd-1</strong><br>
+                            <span style="font-size: 0.9rem;">Follower - Read operations</span>
+                        </div>
+                        <div style="padding: 20px; background: rgba(255, 255, 255, 0.05); border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <strong>etcd-2</strong><br>
+                            <span style="font-size: 0.9rem;">Follower - Read operations</span>
+                        </div>
+                    </div>
+                    <div class="highlight-box">
+                        <strong>Quorum Requirement:</strong> 3-node cluster tolerates 1 failure (2 nodes needed for quorum)
+                    </div>
+                </div>
+            </div>
+            <div class="feature-grid" style="margin-top: 30px;">
+                <div class="feature-card">
+                    <div class="feature-icon">💾</div>
+                    <div class="feature-title">Backup & Restore</div>
+                    <div class="feature-desc">Regular snapshots for disaster recovery</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">⚡</div>
+                    <div class="feature-title">Performance</div>
+                    <div class="feature-desc">SSD storage recommended for low latency</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔐</div>
+                    <div class="feature-title">Security</div>
+                    <div class="feature-desc">TLS encryption for peer & client communication</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 10: NEW 2+1 Arbiter Topology -->
+        <div class="slide" data-slide="11">
+            <div class="chapter-badge">Chapter 02</div>
+            <h2>NEW in 4.20: 2+1 Arbiter Topology</h2>
+            <div class="glass-card" style="margin-bottom: 30px; text-align: center;">
+                <span class="badge badge-success">GA in 4.20</span>
+                <h3 style="margin-top: 15px;">Cost-Optimized HA Control Plane for Edge Deployments</h3>
+            </div>
+            <div class="flow-container">
+                <div class="flow-step">
+                    <div class="flow-number">2</div>
+                    <div class="flow-title">Full Masters</div>
+                    <div class="flow-desc">Complete control plane functionality</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">+1</div>
+                    <div class="flow-title">Arbiter Node</div>
+                    <div class="flow-desc">Lightweight etcd voting member</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">3</div>
+                    <div class="flow-title">etcd Members</div>
+                    <div class="flow-desc">Maintains quorum with reduced resources</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 40px;">
+                <strong>Ideal for Edge:</strong> The Arbiter topology reduces infrastructure costs while maintaining high availability for remote/edge deployments where full 3-node control planes may be resource-prohibitive.
+            </div>
+        </div>
+
+        <!-- Slide 11: Machine Config Operator -->
+        <div class="slide" data-slide="12">
+            <div class="chapter-badge">Chapter 02</div>
+            <h2>Machine Config Operator & Node Management</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>Machine Config Operator (MCO)</h3>
+                    <p>Manages OS and config updates for RHCOS nodes, ensuring consistency and enabling automated updates.</p>
+                    <ul>
+                        <li><strong>Machine Configs:</strong> Define node configuration</li>
+                        <li><strong>Machine Config Pools:</strong> Group nodes by role</li>
+                        <li><strong>Machine Config Daemon:</strong> Applies changes to nodes</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">Machine Config Pools (MCPs)</h4>
+                    <p>MCPs group nodes based on their role:</p>
+                    <ul>
+                        <li><span style="color: var(--primary);">●</span> <strong>master</strong> - Control plane nodes</li>
+                        <li><span style="color: var(--secondary);">●</span> <strong>worker</strong> - Workload nodes</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>MCO Update Flow</h3>
+                    <div style="display: flex; flex-direction: column; gap: 12px;">
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="width: 30px; height: 30px; background: var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold;">1</div>
+                            <div>Create MachineConfig (systemd, files, kernel)</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="width: 30px; height: 30px; background: var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold;">2</div>
+                            <div>MCO Detects Change - identifies affected pools</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="width: 30px; height: 30px; background: var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold;">3</div>
+                            <div>MCD Applies Config - daemon applies changes</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="width: 30px; height: 30px; background: var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold;">4</div>
+                            <div>Node Cordoned & Drained - pods drained safely</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="width: 30px; height: 30px; background: var(--success); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: var(--dark);">5</div>
+                            <div>Reboot & Verify - node reboots, MCD verifies</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 30px;">
+                <strong>Configuration Drift Detection:</strong> The MCD continuously monitors nodes. If a node's configuration doesn't match the MachineConfig, it marks the node as <strong>Degraded</strong>, ensuring configuration consistency.
+            </div>
+        </div>
+
+        <!-- Slide 12: Worker Node Components -->
+        <div class="slide" data-slide="13">
+            <div class="chapter-badge">Chapter 03</div>
+            <h2>Worker Node Architecture</h2>
+            <div class="operator-grid">
+                <div class="operator-card">
+                    <div class="operator-name">Kubelet</div>
+                    <div class="operator-desc">Primary node agent ensuring containers run in pods. Registers node with API server, pulls pod specs, monitors container health.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">CRI-O Runtime</div>
+                    <div class="operator-desc">Lightweight OCI-compliant container runtime optimized for Kubernetes. Implements CRI, runs OCI images, minimal attack surface.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">OVN-Kubernetes</div>
+                    <div class="operator-desc">Manages network rules for pod-to-pod and external communication, maintaining OVS flows for service routing.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">crun / runc</div>
+                    <div class="operator-desc">Low-level OCI runtime (default: crun) that creates and runs containers per CRI-O's instructions.</div>
+                </div>
+            </div>
+            <div class="glass-card" style="margin-top: 30px;">
+                <h3>Node Communication</h3>
+                <p>Worker nodes communicate with the control plane via the API server, reporting status and receiving instructions.</p>
+            </div>
+            <div class="arch-container" style="margin-top: 30px;">
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon" style="background: linear-gradient(135deg, var(--success), var(--primary));">↑</div>
+                        Upward Communication
+                    </div>
+                    <ul>
+                        <li>Node status reports</li>
+                        <li>Pod status updates</li>
+                        <li>Resource metrics</li>
+                    </ul>
+                </div>
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon" style="background: linear-gradient(135deg, var(--secondary), var(--accent));">↓</div>
+                        Downward Communication
+                    </div>
+                    <ul>
+                        <li>Pod specifications</li>
+                        <li>Configuration updates</li>
+                        <li>Control commands</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 13: CRI-O Deep Dive -->
+        <div class="slide" data-slide="14">
+            <div class="chapter-badge">Chapter 03</div>
+            <h2>CRI-O: Kubernetes-Native Runtime</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>What is CRI-O?</h3>
+                    <p>An implementation of the Kubernetes Container Runtime Interface (CRI) enabling OCI-compatible runtimes.</p>
+                    <ul>
+                        <li><strong>OCI Compliant:</strong> Runs any OCI image</li>
+                        <li><strong>CRI Native:</strong> Built specifically for Kubernetes</li>
+                        <li><strong>Minimal Footprint:</strong> Smaller than Docker</li>
+                        <li><strong>Secure by Default:</strong> Reduced attack surface</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">CRI-O vs Docker</h4>
+                    <ul>
+                        <li><strong>No Daemon:</strong> Reduces complexity</li>
+                        <li><strong>Version Sync:</strong> Matches Kubernetes versions</li>
+                        <li><strong>Simpler Architecture:</strong> Just runtime, no build/swarm</li>
+                        <li><strong>Better Security:</strong> Smaller codebase</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>CRI-O Architecture</h3>
+                    <div style="display: flex; flex-direction: column; gap: 15px;">
+                        <div style="padding: 15px; background: rgba(0, 212, 255, 0.1); border-radius: 10px; text-align: center;">
+                            <strong>Kubelet (CRI Client)</strong><br>
+                            <span style="font-size: 0.85rem;">Calls CRI gRPC API</span>
+                        </div>
+                        <div style="text-align: center; font-size: 1.5rem; color: var(--primary);">↓</div>
+                        <div style="padding: 20px; background: linear-gradient(135deg, rgba(0, 212, 255, 0.2), rgba(255, 0, 110, 0.1)); border-radius: 10px; border: 2px solid var(--primary);">
+                            <strong>CRI-O (CRI Implementation)</strong><br>
+                            <span style="font-size: 0.85rem;">Manages images & containers</span>
+                            <div style="margin-top: 10px; font-size: 0.8rem; opacity: 0.8;">
+                                Image Service: Pull, list, remove<br>
+                                Runtime Service: Create, start, stop
+                            </div>
+                        </div>
+                        <div style="text-align: center; font-size: 1.5rem; color: var(--primary);">↓</div>
+                        <div style="padding: 15px; background: rgba(255, 0, 110, 0.1); border-radius: 10px; text-align: center;">
+                            <strong>OCI Runtime (crun/runc)</strong><br>
+                            <span style="font-size: 0.85rem;">Low-level container execution</span>
+                        </div>
+                        <div style="text-align: center; font-size: 1.5rem; color: var(--primary);">↓</div>
+                        <div style="padding: 15px; background: rgba(0, 0, 0, 0.3); border-radius: 10px; text-align: center;">
+                            <strong>Linux Kernel</strong><br>
+                            <span style="font-size: 0.85rem;">cgroups, namespaces, SELinux</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 14: Operator Framework -->
+        <div class="slide" data-slide="15">
+            <div class="chapter-badge">Chapter 04</div>
+            <h2>Operator Framework Architecture</h2>
+            <div class="glass-card" style="margin-bottom: 30px;">
+                <h3>What is an Operator?</h3>
+                <p>A method of packaging, deploying, and managing a Kubernetes application. It encodes operational knowledge into software, automating complex tasks like deployment, scaling, backup, and updates.</p>
+            </div>
+            <div class="feature-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">📋</div>
+                    <div class="feature-title">Custom Resources</div>
+                    <div class="feature-desc">Extend Kubernetes API with domain-specific resources</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔄</div>
+                    <div class="feature-title">Custom Controllers</div>
+                    <div class="feature-desc">Watch and reconcile actual state with desired state</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🧠</div>
+                    <div class="feature-title">Domain Knowledge</div>
+                    <div class="feature-desc">Encode operational best practices into software</div>
+                </div>
+            </div>
+            <div class="two-col" style="margin-top: 30px;">
+                <div class="col-content">
+                    <h3>Operator Lifecycle Manager (OLM)</h3>
+                    <p>Manages Operators throughout their lifecycle: installation, updates, and removal.</p>
+                    <ul>
+                        <li><strong>ClusterServiceVersion:</strong> Operator metadata & requirements</li>
+                        <li><strong>InstallPlans:</strong> Planned installation/updates</li>
+                        <li><strong>Subscriptions:</strong> Automatic update channels</li>
+                        <li><strong>CatalogSources:</strong> Operator repositories</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>Operator SDK</h3>
+                    <p>Framework for building Operators in multiple languages:</p>
+                    <ul>
+                        <li>Go</li>
+                        <li>Ansible</li>
+                        <li>Helm</li>
+                    </ul>
+                    <p style="margin-top: 15px;">Provides tools to scaffold, test, and package Operators for distribution through OLM.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 15: Cluster Operators -->
+        <div class="slide" data-slide="16">
+            <div class="chapter-badge">Chapter 04</div>
+            <h2>Core Cluster Operators</h2>
+            <div class="operator-grid">
+                <div class="operator-card">
+                    <div class="operator-name">Cluster Version Operator (CVO)</div>
+                    <div class="operator-desc">Manages cluster updates by coordinating the update process, validating versions, and ensuring all components are updated consistently.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">Machine Config Operator (MCO)</div>
+                    <div class="operator-desc">Manages RHCOS nodes by applying MachineConfigs, handling OS updates, and ensuring node configuration consistency.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">Network Operator</div>
+                    <div class="operator-desc">Deploys and manages the cluster network (OVN-Kubernetes), handling CNI plugins, SDN configuration, and network policies.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">Storage Operator</div>
+                    <div class="operator-desc">Manages storage classes and CSI drivers, providing persistent storage for stateful applications across the cluster.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">Ingress Operator</div>
+                    <div class="operator-desc">Manages HAProxy ingress controller and router configuration.</div>
+                </div>
+                <div class="operator-card">
+                    <div class="operator-name">Image Registry</div>
+                    <div class="operator-desc">Internal container registry management and configuration.</div>
+                </div>
+            </div>
+            <div class="feature-grid" style="margin-top: 30px;">
+                <div class="feature-card">
+                    <div class="feature-icon">📊</div>
+                    <div class="feature-title">Monitoring Operator</div>
+                    <div class="feature-desc">Prometheus, Grafana, Alertmanager</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">📝</div>
+                    <div class="feature-title">Logging Operator</div>
+                    <div class="feature-desc">Loki, Vector log collection</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔐</div>
+                    <div class="feature-title">Authentication Operator</div>
+                    <div class="feature-desc">OAuth server, identity providers</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 30px;">
+                <strong>Operator Hub:</strong> Browse and install community and certified Operators from the integrated Operator Hub in the OpenShift console.
+            </div>
+        </div>
+
+        <!-- Slide 16: Networking - OVN-Kubernetes -->
+        <div class="slide" data-slide="17">
+            <div class="chapter-badge">Chapter 05</div>
+            <h2>OVN-Kubernetes: Default CNI Plugin</h2>
+            <div class="glass-card" style="margin-bottom: 30px;">
+                <h3>What is OVN-Kubernetes?</h3>
+                <p>The default CNI plugin in OpenShift 4.12+, replacing OpenShift SDN. Uses Open Virtual Network (OVN) to provide a robust, scalable software-defined networking solution.</p>
+            </div>
+            <div class="feature-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🧬</div>
+                    <div class="feature-title">Geneve Encapsulation</div>
+                    <div class="feature-desc">More efficient than VXLAN for overlay networking</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🛡️</div>
+                    <div class="feature-title">Native Network Policies</div>
+                    <div class="feature-desc">Built-in support for Kubernetes NetworkPolicy</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">⚡</div>
+                    <div class="feature-title">No kube-proxy</div>
+                    <div class="feature-desc">Direct OVN integration for better performance</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔒</div>
+                    <div class="feature-title">IPsec Encryption</div>
+                    <div class="feature-desc">Pod-to-pod encryption support</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🌍</div>
+                    <div class="feature-title">Egress IP</div>
+                    <div class="feature-desc">Assign static IPs for egress traffic</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔥</div>
+                    <div class="feature-title">Egress Firewall</div>
+                    <div class="feature-desc">Control outbound traffic from pods</div>
+                </div>
+            </div>
+            <div class="two-col" style="margin-top: 30px;">
+                <div class="col-content">
+                    <h3>OVN Architecture Components</h3>
+                    <ul>
+                        <li><strong>Northbound DB:</strong> Logical network topology (OVN_Northbound)</li>
+                        <li><strong>Southbound DB:</strong> Physical runtime state (OVN_Southbound)</li>
+                        <li><strong>ovnkube-node:</strong> Runs on each node, translates to OpenFlow</li>
+                        <li><strong>ovnkube-control-plane:</strong> Runs on master nodes, pod Subnet Allocation</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>Additional Features</h3>
+                    <ul>
+                        <li><strong>Multicast:</strong> One-to-many communication support</li>
+                        <li><strong>Hybrid Networking:</strong> Windows/Linux mixed clusters</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 17: Routes & Ingress -->
+        <div class="slide" data-slide="18">
+            <div class="chapter-badge">Chapter 05</div>
+            <h2>OpenShift Routes & Ingress</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>OpenShift Routes</h3>
+                    <p>Routes provide a simpler, more powerful way to expose services externally. Predating Kubernetes Ingress, Routes offer enhanced features and tighter OpenShift integration.</p>
+                    <ul>
+                        <li><strong>Path-Based Routing:</strong> Route traffic based on URL paths</li>
+                        <li><strong>TLS Termination:</strong> Edge, passthrough, or re-encrypt</li>
+                        <li><strong>Wildcard Routes:</strong> Support for wildcard certificates</li>
+                        <li><strong>Sticky Sessions:</strong> Cookie-based session affinity</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">Ingress Controller</h4>
+                    <p>Uses HAProxy as the default ingress controller, deployed as a DaemonSet on infrastructure nodes.</p>
+                    <ul>
+                        <li>Automatic Scaling with router shards</li>
+                        <li>Router sharding support for custom routes</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>Route Example</h3>
+                    <div class="code-block">
+apiVersion: route.openshift.io/v1<br>
+kind: Route<br>
+metadata:<br>
+&nbsp;&nbsp;name: myapp<br>
+&nbsp;&nbsp;namespace: default<br>
+spec:<br>
+&nbsp;&nbsp;host: myapp.example.com<br>
+&nbsp;&nbsp;to:<br>
+&nbsp;&nbsp;&nbsp;&nbsp;kind: Service<br>
+&nbsp;&nbsp;&nbsp;&nbsp;name: myapp-service<br>
+&nbsp;&nbsp;tls:<br>
+&nbsp;&nbsp;&nbsp;&nbsp;termination: edge
+                    </div>
+                    <div class="highlight-box">
+                        <strong>Ingress Support:</strong> OpenShift fully supports standard Kubernetes Ingress resources, automatically converting them to Routes for consistent management.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 18: Route Types -->
+        <div class="slide" data-slide="19">
+            <div class="chapter-badge">Chapter 05</div>
+            <h2>Route TLS Termination Types</h2>
+            <div class="route-cards">
+                <div class="route-card edge">
+                    <div class="route-type" style="color: var(--primary);">Edge Termination</div>
+                    <div class="route-flow">Client → HTTPS → Router → HTTP → Pod</div>
+                    <p>TLS terminated at router, plain HTTP to pod. Default configuration.</p>
+                    <span class="badge">Default</span>
+                </div>
+                <div class="route-card passthrough">
+                    <div class="route-type" style="color: var(--secondary);">Passthrough Termination</div>
+                    <div class="route-flow">Client → HTTPS → Router → HTTPS → Pod</div>
+                    <p>Encrypted traffic passed directly to pod without decryption at router.</p>
+                    <span class="badge badge-secondary">Secure</span>
+                </div>
+                <div class="route-card reencrypt">
+                    <div class="route-type" style="color: var(--accent);">Re-encrypt Termination</div>
+                    <div class="route-flow">Client → HTTPS → Router → HTTPS → Pod</div>
+                    <p>TLS terminated at router, then re-encrypted to pod. Best practice.</p>
+                    <span class="badge badge-accent">Best Practice</span>
+                </div>
+            </div>
+            <div class="glass-card" style="margin-top: 40px;">
+                <h3>Choosing the Right Termination</h3>
+                <div class="two-col" style="margin-top: 20px; gap: 20px;">
+                    <div>
+                        <h4>Edge Termination</h4>
+                        <p style="font-size: 1rem;">Use when: Router manages certificates, pod doesn't need TLS, performance is priority</p>
+                    </div>
+                    <div>
+                        <h4>Passthrough</h4>
+                        <p style="font-size: 1rem;">Use when: Pod needs direct TLS termination, end-to-end encryption required, router shouldn't decrypt</p>
+                    </div>
+                </div>
+                <div style="margin-top: 20px;">
+                    <h4>Re-encrypt (Recommended)</h4>
+                    <p style="font-size: 1rem;">Use when: Maximum security required, defense in depth, separate certificates for router and pod</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 19: Storage Architecture -->
+        <div class="slide" data-slide="20">
+            <div class="chapter-badge">Chapter 06</div>
+            <h2>Storage Architecture & CSI</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>Container Storage Interface (CSI)</h3>
+                    <p>The standard for exposing block and file storage to containerized workloads. OpenShift uses CSI drivers for all storage operations.</p>
+                    <ul>
+                        <li><strong>Out-of-Tree:</strong> Drivers developed independently</li>
+                        <li><strong>Standardized API:</strong> Consistent interface</li>
+                        <li><strong>Dynamic Provisioning:</strong> On-demand PV creation</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">Cluster Storage Operator</h4>
+                    <p>Manages storage classes and CSI drivers, setting up default storage based on cloud provider.</p>
+                </div>
+                <div class="col-content">
+                    <h3>Supported Storage Types</h3>
+                    <div class="storage-grid" style="grid-template-columns: 1fr; gap: 10px;">
+                        <div class="storage-card" style="text-align: left; display: flex; align-items: center; gap: 15px;">
+                            <div class="storage-icon">☁️</div>
+                            <div>
+                                <div class="storage-title">Cloud Provider Storage</div>
+                                <div class="storage-type">AWS EBS, Azure Disk, GCP PD (Block, RWO)</div>
+                            </div>
+                        </div>
+                        <div class="storage-card" style="text-align: left; display: flex; align-items: center; gap: 15px;">
+                            <div class="storage-icon">🖥️</div>
+                            <div>
+                                <div class="storage-title">vSphere Volume</div>
+                                <div class="storage-type">VMware vSphere VMDK (Block, RWO)</div>
+                            </div>
+                        </div>
+                        <div class="storage-card" style="text-align: left; display: flex; align-items: center; gap: 15px;">
+                            <div class="storage-icon">💾</div>
+                            <div>
+                                <div class="storage-title">Local Volume</div>
+                                <div class="storage-type">Direct-attached local storage (Block, RWO)</div>
+                            </div>
+                        </div>
+                        <div class="storage-card" style="text-align: left; display: flex; align-items: center; gap: 15px;">
+                            <div class="storage-icon">🌐</div>
+                            <div>
+                                <div class="storage-title">Network Storage</div>
+                                <div class="storage-type">NFS, iSCSI, Fibre Channel (File/Block, RWO/RWX)</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="feature-grid" style="margin-top: 30px;">
+                <div class="feature-card">
+                    <div class="feature-icon">📦</div>
+                    <div class="feature-title">Raw Block</div>
+                    <div class="feature-desc">Direct block device access for databases</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">📈</div>
+                    <div class="feature-title">Volume Expansion</div>
+                    <div class="feature-desc">Online PVC resizing support</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">📸</div>
+                    <div class="feature-title">Volume Snapshots</div>
+                    <div class="feature-desc">Point-in-time volume copies</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 20: Installation Methods -->
+        <div class="slide" data-slide="21">
+            <div class="chapter-badge">Chapter 07</div>
+            <h2>Installation: IPI vs UPI</h2>
+            <div class="two-col">
+                <div class="col-content" style="border: 2px solid var(--primary);">
+                    <h3 style="color: var(--primary);">Installer-Provisioned Infrastructure (IPI)</h3>
+                    <p>Fully automated installation where the installer provisions all infrastructure components.</p>
+                    <ul class="check-list">
+                        <li>Fully Automated - Minimal user intervention</li>
+                        <li>Quick Deployment - Cluster ready in ~30-45 min</li>
+                        <li>Best Practice - Follows Red Hat recommendations</li>
+                    </ul>
+                    <div class="highlight-box" style="margin-top: 20px;">
+                        <strong>Recommended for:</strong> New deployments, cloud-native environments, rapid prototyping
+                    </div>
+                </div>
+                <div class="col-content" style="border: 2px solid var(--secondary);">
+                    <h3 style="color: var(--secondary);">User-Provisioned Infrastructure (UPI)</h3>
+                    <p>Full control over infrastructure provisioning. You create VMs, networks, and load balancers.</p>
+                    <ul class="check-list">
+                        <li>Full Control - Custom infrastructure setup</li>
+                        <li>Enterprise Ready - Existing infrastructure integration</li>
+                        <li>Air-Gapped - Disconnected installation support</li>
+                    </ul>
+                    <div class="highlight-box" style="margin-top: 20px; background: linear-gradient(135deg, rgba(255, 0, 110, 0.1), rgba(255, 0, 110, 0.05)); border-left-color: var(--secondary);">
+                        <strong>Recommended for:</strong> Existing data centers, custom networking, high-security environments
+                    </div>
+                </div>
+            </div>
+            <div class="glass-card" style="margin-top: 30px;">
+                <h3>Supported Platforms</h3>
+                <div class="storage-grid" style="margin-top: 20px;">
+                    <div class="storage-card">
+                        <div class="storage-icon">🌩️</div>
+                        <div class="storage-title">AWS</div>
+                        <div class="storage-type">IPI & UPI</div>
+                    </div>
+                    <div class="storage-card">
+                        <div class="storage-icon">🌥️</div>
+                        <div class="storage-title">Azure</div>
+                        <div class="storage-type">IPI & UPI</div>
+                    </div>
+                    <div class="storage-card">
+                        <div class="storage-icon">🚀</div>
+                        <div class="storage-title">GCP</div>
+                        <div class="storage-type">IPI & UPI</div>
+                    </div>
+                    <div class="storage-card">
+                        <div class="storage-icon">🖥️</div>
+                        <div class="storage-title">vSphere/Bare Metal</div>
+                        <div class="storage-type">IPI & UPI</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 21: Cluster Updates -->
+        <div class="slide" data-slide="22">
+            <div class="chapter-badge">Chapter 07</div>
+            <h2>Over-the-Air Updates with CVO</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>Cluster Version Operator (CVO)</h3>
+                    <p>Manages cluster updates by coordinating component updates, ensuring consistency, and maintaining cluster stability.</p>
+                    <ul>
+                        <li><strong>Version Management:</strong> Tracks current and target versions</li>
+                        <li><strong>Update Coordination:</strong> Manages update order</li>
+                        <li><strong>Cluster Operators:</strong> Updates all Operators sequentially</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">OpenShift Update Service (OSUS)</h4>
+                    <p>Provides update recommendations via hosted service maintaining graph of valid update paths.</p>
+                </div>
+                <div class="col-content">
+                    <h3>Update Channels</h3>
+                    <div style="display: flex; flex-direction: column; gap: 12px;">
+                        <div style="padding: 15px; background: rgba(0, 245, 212, 0.1); border-radius: 10px; border-left: 4px solid var(--success);">
+                            <strong>stable-4.20</strong><br>
+                            <span style="font-size: 0.9rem;">Production-ready releases</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(0, 212, 255, 0.1); border-radius: 10px; border-left: 4px solid var(--primary);">
+                            <strong>fast-4.20</strong><br>
+                            <span style="font-size: 0.9rem;">Early access to new features</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(255, 0, 110, 0.1); border-radius: 10px; border-left: 4px solid var(--secondary);">
+                            <strong>candidate-4.20</strong><br>
+                            <span style="font-size: 0.9rem;">Pre-release builds</span>
+                        </div>
+                        <div style="padding: 15px; background: rgba(251, 86, 7, 0.1); border-radius: 10px; border-left: 4px solid var(--accent);">
+                            <strong>eus-4.20</strong><br>
+                            <span style="font-size: 0.9rem;">Extended Update Support</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="timeline" style="margin-top: 40px;">
+                <div class="timeline-step active">
+                    <div class="timeline-dot">1</div>
+                    <div>Select Channel</div>
+                </div>
+                <div class="timeline-step">
+                    <div class="timeline-dot">2</div>
+                    <div>Check Updates</div>
+                </div>
+                <div class="timeline-step">
+                    <div class="timeline-dot">3</div>
+                    <div>Apply Update</div>
+                </div>
+                <div class="timeline-step">
+                    <div class="timeline-dot">4</div>
+                    <div>Node Reboots</div>
+                </div>
+                <div class="timeline-step">
+                    <div class="timeline-dot">5</div>
+                    <div>Complete</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 30px;">
+                <strong>Canary Updates:</strong> OpenShift supports canary deployments, allowing you to update a subset of worker nodes first to validate workload compatibility before full rollout.
+            </div>
+        </div>
+
+        <!-- Slide 22: Security Framework -->
+        <div class="slide" data-slide="23">
+            <div class="chapter-badge">Chapter 08</div>
+            <h2>Security Context Constraints (SCC)</h2>
+            <div class="glass-card" style="margin-bottom: 30px;">
+                <h3>What are SCCs?</h3>
+                <p>Security Context Constraints control the actions pods can perform and resources they can access. They define conditions a pod must run with to be accepted.</p>
+            </div>
+            <div class="security-grid">
+                <div class="security-card">
+                    <div class="security-title">restricted (Default)</div>
+                    <p>Denies privileged access, most restrictive. Default for all pods.</p>
+                    <span class="badge">Default</span>
+                </div>
+                <div class="security-card">
+                    <div class="security-title">restricted-v2</div>
+                    <p>Aligns with Kubernetes Pod Security Standards. Updated security defaults.</p>
+                    <span class="badge badge-success">New</span>
+                </div>
+                <div class="security-card">
+                    <div class="security-title">anyuid</div>
+                    <p>Allows running as any UID. Legacy applications requiring specific users.</p>
+                    <span class="badge badge-accent">Legacy</span>
+                </div>
+                <div class="security-card">
+                    <div class="security-title">privileged</div>
+                    <p>Full access, bypasses all checks. Admin-only infrastructure components.</p>
+                    <span class="badge badge-secondary">Admin</span>
+                </div>
+            </div>
+            <div class="two-col" style="margin-top: 30px;">
+                <div class="col-content">
+                    <h3>SCC Key Capabilities</h3>
+                    <ul>
+                        <li>Privileged containers</li>
+                        <li>Host namespaces</li>
+                        <li>Volume types</li>
+                        <li>SELinux contexts</li>
+                        <li>User/Group IDs</li>
+                        <li>Seccomp profiles</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>SCC Selection</h3>
+                    <p>Pods are validated against SCCs in priority order. The first matching SCC is used.</p>
+                    <div class="code-block" style="margin-top: 15px;">
+                        oc adm policy add-scc-to-user<br>
+                        &lt;scc-name&gt; &lt;user-name&gt;
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 23: Authentication & Authorization -->
+        <div class="slide" data-slide="24">
+            <div class="chapter-badge">Chapter 08</div>
+            <h2>Integrated Authentication & Authorization</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>OAuth Server & Identity Providers</h3>
+                    <p>OpenShift includes built-in OAuth server supporting multiple identity providers:</p>
+                    <div class="storage-grid" style="grid-template-columns: repeat(2, 1fr); margin-top: 20px;">
+                        <div class="storage-card">
+                            <div class="storage-icon">🏢</div>
+                            <div class="storage-title">Active Directory / LDAP</div>
+                        </div>
+                        <div class="storage-card">
+                            <div class="storage-icon">🔍</div>
+                            <div class="storage-title">Google OAuth</div>
+                        </div>
+                        <div class="storage-card">
+                            <div class="storage-icon">🐙</div>
+                            <div class="storage-title">GitHub</div>
+                        </div>
+                        <div class="storage-card">
+                            <div class="storage-icon">🔐</div>
+                            <div class="storage-title">OpenID Connect</div>
+                        </div>
+                        <div class="storage-card">
+                            <div class="storage-icon">📜</div>
+                            <div class="storage-title">X.509 Client Certs</div>
+                        </div>
+                        <div class="storage-card">
+                            <div class="storage-icon">👤</div>
+                            <div class="storage-title">HTPasswd (local)</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-content">
+                    <h3>Role-Based Access Control (RBAC)</h3>
+                    <p>Kubernetes RBAC with OpenShift-specific roles for fine-grained access control.</p>
+                    <ul>
+                        <li><strong>Cluster Roles:</strong> Cluster-scoped permissions (cluster-admin, admin)</li>
+                        <li><strong>Roles:</strong> Namespace-scoped permissions</li>
+                        <li><strong>Bindings:</strong> Link roles to users/groups</li>
+                    </ul>
+                    <h4 style="margin-top: 20px;">OpenShift Enhancements</h4>
+                    <ul>
+                        <li><strong>Projects:</strong> Enhanced namespaces with self-service provisioning</li>
+                        <li><strong>Groups:</strong> Organize users for easier RBAC management</li>
+                        <li><strong>Service Accounts:</strong> Automated pod authentication</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="flow-container" style="margin-top: 30px;">
+                <div class="flow-step">
+                    <div class="flow-number">1</div>
+                    <div class="flow-title">User Login</div>
+                    <div class="flow-desc">Access console or CLI</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">2</div>
+                    <div class="flow-title">OAuth Auth</div>
+                    <div class="flow-desc">Validate with IdP</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">3</div>
+                    <div class="flow-title">Token Issued</div>
+                    <div class="flow-desc">OAuth token returned</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">4</div>
+                    <div class="flow-title">API Access</div>
+                    <div class="flow-desc">Token authentication</div>
+                </div>
+                <div class="flow-step">
+                    <div class="flow-number">5</div>
+                    <div class="flow-title">RBAC Check</div>
+                    <div class="flow-desc">Permissions verified</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 24: Observability Stack -->
+        <div class="slide" data-slide="25">
+            <div class="chapter-badge">Chapter 09</div>
+            <h2>Monitoring & Logging Architecture</h2>
+            <div class="two-col">
+                <div class="col-content">
+                    <h3>Monitoring Stack</h3>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Prometheus</div>
+                        <div class="operator-desc">Core metrics collection and storage. Time-series DB with pull model and PromQL query language.</div>
+                    </div>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Grafana</div>
+                        <div class="operator-desc">Visualization dashboards with pre-built OpenShift dashboards.</div>
+                    </div>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Alertmanager</div>
+                        <div class="operator-desc">Alert routing, grouping, and notification (PagerDuty, Slack, email).</div>
+                    </div>
+                    <ul style="margin-top: 15px;">
+                        <li>User Workload Monitoring support</li>
+                        <li>Custom metrics via /metrics endpoint</li>
+                        <li>Custom alerts with PromQL</li>
+                    </ul>
+                </div>
+                <div class="col-content">
+                    <h3>Logging Stack</h3>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Vector</div>
+                        <div class="operator-desc">High-performance log collector (replaces Fluentd).</div>
+                    </div>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Loki</div>
+                        <div class="operator-desc">Log aggregation system inspired by Prometheus.</div>
+                    </div>
+                    <div class="operator-card" style="margin-bottom: 15px;">
+                        <div class="operator-name">Log Storage</div>
+                        <div class="operator-desc">LokiStack for log persistence.</div>
+                    </div>
+                    <h4 style="margin-top: 20px;">Log Forwarding</h4>
+                    <p>Forward logs to external systems:</p>
+                    <ul>
+                        <li>Elasticsearch, Splunk, Kafka, CloudWatch</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="feature-grid" style="margin-top: 30px;">
+                <div class="feature-card">
+                    <div class="feature-icon">📝</div>
+                    <div class="feature-title">Application Logs</div>
+                    <div class="feature-desc">Container stdout/stderr from application pods</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔧</div>
+                    <div class="feature-title">Infrastructure Logs</div>
+                    <div class="feature-desc">Node system logs (journald, services)</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🔒</div>
+                    <div class="feature-title">Audit Logs</div>
+                    <div class="feature-desc">Kubernetes API audit events for security</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 25: Future Roadmap -->
+        <div class="slide" data-slide="26">
+            <div class="chapter-badge">Chapter 10</div>
+            <h2>Future Roadmap: OpenShift 4.20+</h2>
+            <div class="feature-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🏗️</div>
+                    <div class="feature-title">2+1 Arbiter Topology</div>
+                    <div class="feature-desc">Cost-optimized HA control plane with 2 full masters + 1 arbiter node for etcd quorum. <span class="badge badge-success">GA in 4.20</span></div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">☁️</div>
+                    <div class="feature-title">Hosted Control Planes (HCP)</div>
+                    <div class="feature-desc">Multi-cluster management with control planes hosted on a management cluster. <span class="badge badge-accent">Tech Preview</span></div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">💪</div>
+                    <div class="feature-title">ARM64 Support Expansion</div>
+                    <div class="feature-desc">Native ARM64 architecture support for power-efficient deployments on AWS/Azure and Bare Metal.</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🤖</div>
+                    <div class="feature-title">AI/ML Workload Optimizations</div>
+                    <div class="feature-desc">Enhanced GPU support with NVIDIA GPU Operator, MIG support, and optimized AI/ML pipelines.</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">💻</div>
+                    <div class="feature-title">Developer Experience</div>
+                    <div class="feature-desc">Enhanced dev spaces, inner loop development, and tighter IDE integration with OpenShift Dev Spaces.</div>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon">🛡️</div>
+                    <div class="feature-title">Security Enhancements</div>
+                    <div class="feature-desc">Advanced cluster security with improved compliance reporting, vulnerability scanning, and ACS integration.</div>
+                </div>
+            </div>
+            <div class="arch-container" style="margin-top: 30px;">
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">🌐</div>
+                        Service Mesh 3.0
+                    </div>
+                    <p>Istio-based service mesh with enhanced observability and traffic management.</p>
+                </div>
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">🖥️</div>
+                        OpenShift Virtualization
+                    </div>
+                    <p>Run VMs alongside containers with unified management and networking.</p>
+                </div>
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">💾</div>
+                        OpenShift Data Foundation
+                    </div>
+                    <p>Software-defined storage with enhanced data services and disaster recovery.</p>
+                </div>
+                <div class="arch-section">
+                    <div class="arch-title">
+                        <div class="arch-icon">🔄</div>
+                        GitOps
+                    </div>
+                    <p>ArgoCD integration for declarative continuous delivery and configuration management.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Slide 26: Summary -->
+        <div class="slide" data-slide="27">
+            <div class="chapter-badge">Summary</div>
+            <h2>Key Takeaways</h2>
+            <div class="agenda-grid">
+                <div class="agenda-item">
+                    <div class="agenda-number">🏗️</div>
+                    <div class="agenda-title">Architecture</div>
+                    <div class="agenda-desc">3-master HA control plane with etcd Raft quorum, 2+ worker nodes for workloads</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">🔧</div>
+                    <div class="agenda-title">Management</div>
+                    <div class="agenda-desc">Operator-based management with CVO for seamless over-the-air updates</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">🛡️</div>
+                    <div class="agenda-title">Security</div>
+                    <div class="agenda-desc">SCCs for pod security, integrated OAuth, RBAC, and enterprise authentication</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">🌐</div>
+                    <div class="agenda-title">Networking</div>
+                    <div class="agenda-desc">OVN-Kubernetes CNI with Routes for external access and built-in ingress</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">📊</div>
+                    <div class="agenda-title">Observability</div>
+                    <div class="agenda-desc">Prometheus monitoring, Loki logging, and comprehensive cluster metrics</div>
+                </div>
+                <div class="agenda-item">
+                    <div class="agenda-number">🚀</div>
+                    <div class="agenda-title">Future</div>
+                    <div class="agenda-desc">Edge-optimized topologies, hosted control planes, and AI/ML enhancements</div>
+                </div>
+            </div>
+            <div class="highlight-box" style="margin-top: 40px; text-align: center;">
+                <h3 style="margin-bottom: 10px;">OpenShift 4: Enterprise Kubernetes Platform</h3>
+                <p>Complete application platform for developing, deploying, and managing containerized applications at scale with enterprise-grade security and automation.</p>
+            </div>
+        </div>
+
+        <!-- Slide 27: Thank You -->
+        <div class="slide title-slide" data-slide="28">
+            <h1 style="font-size: 4rem;">Thank You</h1>
+            <div class="subtitle">Questions & Discussion</div>
+            <div class="presenter" style="margin-top: 40px;">
+                Ayush Garg<br>
+                <span style="font-size: 1rem; opacity: 0.8;">PTSE (Products AI and OpenShift)</span>
+            </div>
+            <div style="margin-top: 60px; font-size: 1rem; opacity: 0.6;">
+                Red Hat is the world's leading provider of enterprise open source software solutions
+            </div>
+        </div>
+    </div>
+
+    <div class="nav-controls">
+        <button class="nav-btn" onclick="prevSlide()">◀</button>
+        <div class="slide-counter">
+            <span id="currentSlide">1</span> / <span id="totalSlides">28</span>
+        </div>
+        <button class="nav-btn" onclick="nextSlide()">▶</button>
+    </div>
+
+    <script>
+        let currentSlide = 1;
+        const slides = document.querySelectorAll('.slide');
+        const totalSlides = slides.length;
+
+        document.getElementById('totalSlides').textContent = totalSlides;
+
+        function updateSlides() {
+            slides.forEach((slide, index) => {
+                slide.classList.remove('active', 'prev');
+                if (index + 1 === currentSlide) {
+                    slide.classList.add('active');
+                } else if (index + 1 < currentSlide) {
+                    slide.classList.add('prev');
+                }
+            });
+
+            document.getElementById('currentSlide').textContent = currentSlide;
+            document.getElementById('progressBar').style.width = (currentSlide / totalSlides * 100) + '%';
+        }
+
+        function nextSlide() {
+            if (currentSlide < totalSlides) {
+                currentSlide++;
+                updateSlides();
+            }
+        }
+
+        function prevSlide() {
+            if (currentSlide > 1) {
+                currentSlide--;
+                updateSlides();
+            }
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+                e.preventDefault();
+                nextSlide();
+            }
+            if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+                e.preventDefault();
+                prevSlide();
+            }
+            if (e.key === 'Home') {
+                e.preventDefault();
+                currentSlide = 1;
+                updateSlides();
+            }
+            if (e.key === 'End') {
+                e.preventDefault();
+                currentSlide = totalSlides;
+                updateSlides();
+            }
+        });
+
+        
+        // Slide 3 Architecture Interactions
+        document.addEventListener('DOMContentLoaded', function() {
+            // Add click handlers for architecture boxes
+            const archBoxes = document.querySelectorAll('.dns-box, .client-box, .lb-box, .master-box, .worker-box, .infra-box');
+
+            archBoxes.forEach(box => {
+                box.addEventListener('click', function() {
+                    // Toggle active state
+                    this.style.transform = 'scale(0.98)';
+                    setTimeout(() => {
+                        this.style.transform = '';
+                    }, 150);
+
+                    // Add a flash effect
+                    const originalBg = this.style.background;
+                    this.style.background = 'rgba(255, 255, 255, 0.2)';
+                    setTimeout(() => {
+                        this.style.background = originalBg;
+                    }, 200);
+                });
+
+                // Add mouse enter/leave visual feedback
+                box.addEventListener('mouseenter', function() {
+                    this.style.zIndex = '10';
+                });
+
+                box.addEventListener('mouseleave', function() {
+                    this.style.zIndex = '';
+                });
+            });
+
+            // Component hover effects
+            const components = document.querySelectorAll('.component');
+            components.forEach(comp => {
+                comp.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    this.style.transform = 'translateX(10px) scale(1.02)';
+                    setTimeout(() => {
+                        this.style.transform = '';
+                    }, 200);
+                });
+            });
+        });
+
+// Touch support for mobile
+        let touchStartX = 0;
+        let touchEndX = 0;
+
+        document.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+        });
+
+        document.addEventListener('touchend', (e) => {
+            touchEndX = e.changedTouches[0].screenX;
+            handleSwipe();
+        });
+
+        function handleSwipe() {
+            if (touchEndX < touchStartX - 50) nextSlide();
+            if (touchEndX > touchStartX + 50) prevSlide();
+        }
+
+        updateSlides();
+    </script>
+</body>
+</html>
